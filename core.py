@@ -270,8 +270,11 @@ def recover_message(message: bytes, sig_hex: str) -> str:
         rec_id = v - 27
     else:
         raise ValueError(f"invalid recovery id {v}: must be 0, 1, 27, or 28")
-    if not (0 < r < N and 0 < s < N):
-        raise ValueError("signature r/s out of range (must be 1..N-1)")
+    if not (0 < r < N):
+        raise ValueError("signature r out of range (must be 1..N-1)")
+    # EIP-2 / SECP256k1 signature malleability protection: strictly enforce low-s
+    if not (0 < s <= HALF_N):
+        raise ValueError(f"signature s out of range / malleable (must be 1..HALF_N per EIP-2), got {s:#x}")
     rec = _recover_hash(personal_digest(message), r, s, rec_id)
     if rec is None:
         raise ValueError("recovery failed for this signature")
@@ -287,7 +290,12 @@ DEFAULT_WALLET_PATH = os.path.expanduser("/workspace/.evm_wallet.json")
 
 def generate_wallet(save_path: Optional[str] = None) -> Dict[str, str]:
     """Generate a fresh secp256k1 keypair and optionally save with mode 0600."""
-    priv_int = int.from_bytes(secrets.token_bytes(32), "big") % (N - 1) + 1
+    # Strict rejection sampling: uniform in [1, N-1] with zero bias
+    while True:
+        cand = int.from_bytes(secrets.token_bytes(32), "big")
+        if 1 <= cand < N:
+            priv_int = cand
+            break
     priv_hex = pk_hexstr(priv_int)
     addr = address_from_pk(priv_int)
     wallet_data = {
